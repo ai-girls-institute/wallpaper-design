@@ -21,7 +21,8 @@ def setup_persistent(app, operation='install', launcher=ElevatedProcess):
         for candidate in registered_export_paths():
             try: data=AlienwareExport(candidate).read()
             except OSError: continue
-            if data['status'] in ('online','partial') and data['sensors']:
+            if (data['status'] in ('online','partial') and data['sensors']) or (
+                data.get('onDemand') and data['status'] == 'warming'):
                 app.sensor_export(candidate)
                 return {'mode':'external','message':'已接入已有温度后台任务；无需重复安装。'}
     resource=Path(__file__).with_name('persistent-install.ps1')

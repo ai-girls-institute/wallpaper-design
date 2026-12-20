@@ -13,7 +13,7 @@ import shutil
 import threading
 import time
 
-APP_VERSION = '0.1.4-beta.1'
+APP_VERSION = '0.1.4'
 WORKSHOP_ID = '3817553402'
 
 def atomic_json(path, value):
@@ -235,7 +235,8 @@ class Runtime:
                 # An old installation may belong to another Windows user.
                 # Inaccessible existing data must not block the new-user path.
                 continue
-            if data['status'] in ('online','partial') and data['sensors']:
+            if (data['status'] in ('online','partial') and data['sensors']) or (
+                data.get('onDemand') and data['status'] == 'warming'):
                 self.sensor_export(candidate)
                 return {'mode':'existing','message':'已自动接入现有Alienware温度采集，无需重复启动。'}
         if self.managed_exporter:
@@ -252,6 +253,8 @@ class Runtime:
     def alienware_state(self):
         if not self.collector:
             return None
+        # The launcher calls this only while its settings window is visible.
+        self.collector.read(detail=True)
         data = self.collector.alienware.read()
         if self.managed_exporter:
             code = self.managed_exporter.poll()

@@ -4,6 +4,45 @@
 # Production telemetry only. No tests, control calls, or overclocking methods.
 # Keep this file UTF-8 with BOM for Windows PowerShell 5.1.
 $ErrorActionPreference = 'Stop'
+function Assert-AwccOutputPaths {
+    # Check every directory once per publication, without provider enumeration.
+    $checkPath=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($OutputPath))
+    while ($checkPath) {
+        if([IO.File]::GetAttributes($checkPath) -band [IO.FileAttributes]::ReparsePoint){throw 'Redirected publication folder.'}
+        $checkPath=[IO.Path]::GetDirectoryName($checkPath)
+    }
+    foreach($file in @($OutputPath,($OutputPath+'.last-publish-error.json'))){
+        try {
+            if([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint){throw 'Redirected publication file.'}
+        } catch [IO.FileNotFoundException] { }
+    }
+}
+
+function Write-AwccJson([string]$Destination,[string]$Json) {
+    Assert-AwccOutputPaths
+    $temp=$Destination+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
+    $stream=[IO.File]::Open($temp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try {
+        $bytes=[Text.Encoding]::UTF8.GetBytes($Json)
+        $stream.Write($bytes,0,$bytes.Length)
+    } finally { $stream.Dispose() }
+    try {
+        for($attempt=0;$attempt -lt 4;$attempt++){
+            try {
+                if([IO.File]::Exists($Destination)){
+                    [IO.File]::Replace($temp,$Destination,[System.Management.Automation.Language.NullString]::Value)
+                } else { [IO.File]::Move($temp,$Destination) }
+                return
+            } catch [IO.IOException] {
+                if($attempt -ge 3){throw}
+                Start-Sleep -Milliseconds (10 * ($attempt+1))
+            }
+        }
+    } finally {
+        if([IO.File]::Exists($temp)){[IO.File]::Delete($temp)}
+    }
+}
+Assert-AwccOutputPaths
 $awccMutex = New-Object System.Threading.Mutex($false, 'Local\MornyeWallpaperAlienwareSensors')
 $awccOwnsMutex = $false
 try {
@@ -18,8 +57,8 @@ try {
     $awccPrincipal = New-Object Security.Principal.WindowsPrincipal($awccIdentity)
     $awccElevated = $awccPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     $awccBootId = [Guid]::NewGuid().ToString()
-    $awccUTF8 = New-Object System.Text.UTF8Encoding($false)
-    $awccCollectorRevision = 'firmware-descriptors-01'
+    $awccCollectorRevision = 'on-demand-02'
+    $awccManaged = $false
 
     function Publish-AwccState($State) {
         $State['schemaVersion'] = 1
@@ -28,12 +67,7 @@ try {
         $State['timestampMs'] = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $State['timestamp'] = [DateTimeOffset]::Now.ToString('o')
         $State['source'] = 'Alienware firmware / AWCC WMI'
-        $awccTemporary = $OutputPath + '.tmp'
-        [IO.File]::WriteAllText($awccTemporary, ($State | ConvertTo-Json -Depth 8 -Compress), $awccUTF8)
-        # PowerShell converts $null to an empty string for a .NET string
-        # parameter. NullString passes an actual null backup path instead.
-        if ([IO.File]::Exists($OutputPath)) { [IO.File]::Replace($awccTemporary, $OutputPath, [System.Management.Automation.Language.NullString]::Value) }
-        else { [IO.File]::Move($awccTemporary, $OutputPath) }
+        Write-AwccJson $OutputPath ($State | ConvertTo-Json -Compress -Depth 8)
     }
 
     function Convert-AwccResourceId([uint32]$Descriptor, [string]$Kind) {
@@ -54,7 +88,7 @@ try {
             message = $Failure.Exception.Message
         }
         try {
-            [IO.File]::WriteAllText(($OutputPath + '.last-publish-error.json'), ($awccPublicationError | ConvertTo-Json -Compress), $awccUTF8)
+            Write-AwccJson ($OutputPath+'.last-publish-error.json') ($awccPublicationError | ConvertTo-Json -Compress)
         } catch { Write-Warning 'Alienware export and publication error record could not be written.' }
     }
 
@@ -79,88 +113,195 @@ try {
         Publish-AwccState ([ordered]@{status = 'permission_required'; sensors = @(); fans = @(); message = 'Windows 要求管理员权限读取 Alienware 传感器；请完成一次管理员安装。'})
         exit 5
     }
-    while ($true) {
-        $awccState = [ordered]@{status = 'offline'; sensors = @(); fans = @(); message = '等待 Alienware 温度接口'}
-        try {
-            $awccInstances = @(Get-CimInstance -Namespace 'root/wmi' -ClassName 'AWCCWmiMethodFunction' | Where-Object { $_.Active })
-            if ($awccInstances.Count -ne 1) { throw 'Alienware active interface is missing or ambiguous.' }
-            $awccInstance = $awccInstances[0]
-            $awccDescription = Read-AwccThermal $awccInstance 2
-            if ($awccDescription -eq [uint32]::MaxValue) { throw 'Thermal information is unavailable.' }
-            $awccFanCount = $awccDescription -band 255
-            $awccSensorCount = ($awccDescription -shr 8) -band 255
-            $awccState['thermalDescription'] = '0x{0:X8}' -f $awccDescription
-            $awccState['expectedFans'] = $awccFanCount
-            $awccState['expectedTemperatures'] = $awccSensorCount
-            if ($awccFanCount -gt 16 -or $awccSensorCount -gt 32 -or ($awccFanCount + $awccSensorCount) -eq 0) {
-                throw 'Unsupported thermal resource description.'
-            }
-            $awccFans = @()
-            $awccSensors = @()
-            $awccResources = @()
-            $awccErrors = @()
-            $awccIds = @{}
-            for ($awccIndex = 0; $awccIndex -lt ($awccFanCount + $awccSensorCount); $awccIndex++) {
-                $awccKind = if ($awccIndex -lt $awccFanCount) { 'fan' } else { 'temperature' }
-                $awccResource = [ordered]@{index = $awccIndex; kind = $awccKind; descriptor = $null; key = $null}
-                try {
-                    $awccDescriptor = Read-AwccThermal $awccInstance 3 ([byte]$awccIndex)
-                    $awccResource['descriptor'] = '0x{0:X8}' -f $awccDescriptor
-                    $awccId = Convert-AwccResourceId $awccDescriptor $awccKind
-                    $awccUniqueId = $awccKind + ':' + $awccId
-                    if ($awccIds.ContainsKey($awccUniqueId)) { throw 'Duplicate thermal resource ID.' }
-                    $awccIds[$awccUniqueId] = $true
-                    $awccKey = '0x{0:X2}' -f $awccId
-                    $awccResource['key'] = $awccKey
-                    if ($awccKind -eq 'fan') {
-                        $awccRPM = $null
-                        $awccRelated = @()
-                        try {
-                            $awccRawRPM = Read-AwccThermal $awccInstance 5 ([byte]$awccId)
-                            if ($awccRawRPM -gt 60000) { throw ('Invalid fan RPM: {0}.' -f $awccRawRPM) }
-                            $awccRPM = [int]$awccRawRPM
-                        } catch {
-                            $awccErrors += [ordered]@{index = $awccIndex; key = $awccKey; stage = 'rpm'; message = $_.Exception.Message}
-                        }
-                        try {
-                            $awccRelatedCount = Read-AwccFanSensors $awccInstance 1 ([byte]$awccId)
-                            if ($awccRelatedCount -gt 32) { throw 'Unsupported fan sensor count.' }
-                            for ($awccRelation = 0; $awccRelation -lt $awccRelatedCount; $awccRelation++) {
-                                $awccRelatedDescriptor = Read-AwccFanSensors $awccInstance 2 ([byte]$awccId) ([byte]$awccRelation)
-                                $awccRelatedId = Convert-AwccResourceId $awccRelatedDescriptor 'temperature'
-                                $awccRelated += ('0x{0:X2}' -f $awccRelatedId)
-                            }
-                        } catch {
-                            $awccErrors += [ordered]@{index = $awccIndex; key = $awccKey; stage = 'related_temperatures'; message = $_.Exception.Message}
-                        }
-                        $awccFans += [ordered]@{id = [int]$awccId; key = $awccKey; rpm = $awccRPM; relatedTemperatureKeys = @($awccRelated); descriptor = $awccResource['descriptor']}
-                    } else {
-                        $awccTemperature = $null
-                        try {
-                            $awccRawTemperature = Read-AwccThermal $awccInstance 4 ([byte]$awccId)
-                            if ($awccRawTemperature -lt 1 -or $awccRawTemperature -gt 150) { throw ('Invalid temperature: {0}.' -f $awccRawTemperature) }
-                            $awccTemperature = [int]$awccRawTemperature
-                        } catch {
-                            $awccErrors += [ordered]@{index = $awccIndex; key = $awccKey; stage = 'temperature'; message = $_.Exception.Message}
-                        }
-                        $awccSensors += [ordered]@{id = [int]$awccId; key = $awccKey; valueC = $awccTemperature; label = ('AWCC 温度 ' + $awccKey); descriptor = $awccResource['descriptor']}
-                    }
-                } catch {
-                    $awccErrors += [ordered]@{index = $awccIndex; kind = $awccKind; descriptor = $awccResource['descriptor']; stage = 'enumeration'; message = $_.Exception.Message}
-                }
-                $awccResources += $awccResource
-            }
-            $awccState['fans'] = @($awccFans)
-            $awccState['sensors'] = @($awccSensors)
-            $awccState['resources'] = @($awccResources)
-            $awccState['readErrors'] = @($awccErrors)
-            $awccValidCount = @($awccFans | Where-Object { $null -ne $_.rpm }).Count + @($awccSensors | Where-Object { $null -ne $_.valueC }).Count
-            $awccState['status'] = if ($awccValidCount -eq ($awccFanCount + $awccSensorCount) -and $awccErrors.Count -eq 0) { 'online' } elseif ($awccValidCount -gt 0) { 'partial' } else { 'offline' }
-            $awccState['message'] = if ($awccValidCount -gt 0) { 'Alienware 传感器已读取；CPU／GPU 与风扇归属待你确认' } else { 'Alienware 接口尚未返回有效读数' }
-            if ($awccErrors.Count -gt 0) { $awccState['message'] += '；部分读取失败：' + $awccErrors[0]['message'] }
-        } catch {
-            $awccState['message'] = if ($_.Exception -is [System.UnauthorizedAccessException] -or $_.Exception.Message -match 'Access.denied|拒绝访问') { 'Windows 拒绝读取 Alienware 传感器' } else { 'Alienware 接口暂时不可用：' + $_.Exception.Message }
+    function Test-ManagedSessionActive([DateTimeOffset]$Started, [string]$StopPath, [string]$HeartbeatPath) {
+        if (Test-Path -LiteralPath $StopPath) { return $false }
+        if (([DateTimeOffset]::UtcNow - $Started).TotalSeconds -gt 15) {
+            if (-not (Test-Path -LiteralPath $HeartbeatPath)) { return $false }
+            if (([DateTime]::UtcNow - (Get-Item -LiteralPath $HeartbeatPath).LastWriteTimeUtc).TotalSeconds -gt 12) { return $false }
         }
+        return $true
+    }
+
+    function Get-AwccMapPrefix([string]$Path) {
+        $normalized=[IO.Path]::GetFullPath($Path).ToLowerInvariant()
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try { $bytes=$sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($normalized)) }
+        finally { $sha.Dispose() }
+        $id=[BitConverter]::ToString($bytes).Replace('-','').Substring(0,24).ToLowerInvariant()
+        return 'Local\Mornye-AWCC-1-'+$id+'-'
+    }
+
+    function Get-AwccRequest([string]$Name) {
+        # An ordinary client can request only all readouts or one enumerated
+        # temperature ID. No paths, firmware methods, or commands come from it.
+        $map=$null
+        $view=$null
+        try {
+            $map=[IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting($Name,[IO.MemoryMappedFiles.MemoryMappedFileRights]::Read)
+            $view=$map.CreateViewAccessor(0,8,[IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+            $value=$view.ReadInt64(0)
+            $age=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - ($value -shr 10)
+            $mode=[int]($value -band 1023)
+            if($age -ge -200 -and $age -lt 3500 -and $mode -ge 1 -and $mode -le 257){return $mode}
+        } catch [IO.FileNotFoundException] {
+            # Client not running or asleep.
+        } catch {
+            # A malformed or inaccessible mapping must never control an operation.
+        } finally {
+            if($null -ne $view){$view.Dispose()}
+            if($null -ne $map){$map.Dispose()}
+        }
+        return 0
+    }
+
+    function Get-AwccMode([string]$Prefix) {
+        $desktop=Get-AwccRequest ($Prefix+'desktop')
+        $preview=Get-AwccRequest ($Prefix+'preview')
+        if($preview -and $desktop -and $preview -ne $desktop){return 257}
+        return [Math]::Max([int]$desktop,[int]$preview)
+    }
+
+    function Get-AwccInventory {
+        $instances=@(Get-CimInstance -Namespace 'root/wmi' -ClassName 'AWCCWmiMethodFunction' | Where-Object { $_.Active })
+        if($instances.Count -ne 1){throw 'Alienware active interface is missing or ambiguous.'}
+        $instance=$instances[0]
+        $description=Read-AwccThermal $instance 2
+        $fans=$description -band 255
+        $sensors=($description -shr 8) -band 255
+        if($description -eq [uint32]::MaxValue -or $fans -gt 16 -or $sensors -gt 32 -or ($fans+$sensors) -eq 0){
+            throw 'Invalid thermal resource description.'
+        }
+        $resources=@()
+        $known=@{}
+        $failures=@()
+        for($index=0;$index -lt ($fans+$sensors);$index++){
+            $kind=if($index -lt $fans){'fan'}else{'temperature'}
+            try {
+                $descriptor=Read-AwccThermal $instance 3 ([byte]$index)
+                $id=Convert-AwccResourceId $descriptor $kind
+                $key='0x{0:X2}' -f $id
+                $token=$kind+':'+$key
+                if($known.ContainsKey($token)){throw 'Duplicate thermal identifier.'}
+                $known[$token]=$true
+                $links=@()
+                if($kind -eq 'fan'){
+                    try {
+                        $count=Read-AwccFanSensors $instance 1 $id
+                        if($count -gt 32){throw 'Invalid fan association count.'}
+                        for($i=0;$i -lt $count;$i++){
+                            $linked=Read-AwccFanSensors $instance 2 $id ([byte]$i)
+                            $links+=('0x{0:X2}' -f (Convert-AwccResourceId $linked 'temperature'))
+                        }
+                    } catch {
+                        $failures+=@{stage='related_temperatures';index=$index;key=$key;message=$_.Exception.Message}
+                    }
+                }
+                $resources+=@{index=$index;kind=$kind;id=[int]$id;key=$key;descriptor=('0x{0:X8}' -f $descriptor);relatedTemperatureKeys=$links}
+            } catch {
+                $failures+=@{stage='enumeration';index=$index;kind=$kind;message=$_.Exception.Message}
+            }
+        }
+        return @{instance=$instance;expires=[DateTimeOffset]::UtcNow.AddMinutes(5);resources=$resources;
+            expectedFans=$fans;expectedTemperatures=$sensors;failures=$failures;thermalDescription=('0x{0:X8}' -f $description)}
+    }
+
+    function Get-AwccValues($Inventory,[int]$Mode) {
+        if($Mode -lt 1 -or $Mode -gt 257){throw 'Unsupported measurement request.'}
+        $full=$Mode -eq 257
+        $temperatures=@()
+        $fans=@()
+        $failures=@($Inventory.failures)
+        $good=0
+        $attempts=0
+        foreach($item in $Inventory.resources){
+            $id=[byte]$item.id
+            $v=$null
+            if($item.kind -eq 'fan'){
+                if($full){
+                    try {
+                        $attempts++
+                        $rpm=Read-AwccThermal $Inventory.instance 5 $id
+                        if($rpm -gt 60000){throw 'Invalid fan RPM.'}
+                        $v=[int]$rpm
+                        $good++
+                    } catch {
+                        $failures+=@{stage='rpm';index=$item.index;key=$item.key;message=$_.Exception.Message}
+                    }
+                }
+                $fans+=@{key=$item.key;id=$item.id;descriptor=$item.descriptor;rpm=$v;relatedTemperatureKeys=$item.relatedTemperatureKeys}
+            } elseif($item.kind -eq 'temperature'){
+                if($full -or $id -eq ($Mode-1)){
+                    try {
+                        $attempts++
+                        $temp=Read-AwccThermal $Inventory.instance 4 $id
+                        if($temp -lt 1 -or $temp -gt 150){throw 'Invalid sensor temperature.'}
+                        $v=[int]$temp
+                        $good++
+                    } catch {
+                        $failures+=@{stage='temperature';index=$item.index;key=$item.key;message=$_.Exception.Message}
+                    }
+                }
+                $temperatures+=@{key=$item.key;id=$item.id;descriptor=$item.descriptor;label=('AWCC 温度 '+$item.key);valueC=$v}
+            }
+        }
+        if(!$attempts){$failures+=@{stage='selection';message='Selected temperature identifier is unavailable.'}}
+        $status=if(!$good){'offline'}elseif($failures.Count -or !$full){'partial'}else{'online'}
+        $message=if(!$good){'温度暂时不可用，等待读取器重新发现传感器。'}elseif(!$full){'正在读取选定的温度，打开来源设置可读取其他传感器。'}else{'已读取温度与风扇，传感器归属以用户选择为准。'}
+        return [ordered]@{status=$status;sensors=$temperatures;fans=$fans;readErrors=$failures;
+            resources=$Inventory.resources;thermalDescription=$Inventory.thermalDescription;
+            expectedFans=$Inventory.expectedFans;expectedTemperatures=$Inventory.expectedTemperatures;
+            mode=$(if($full){'all'}else{'selected'});measurements=$attempts;message=$message}
+    }
+
+    $awccPrefix=Get-AwccMapPrefix $OutputPath
+    $awccInventory=$null
+    $awccLastPoll=[DateTimeOffset]::MinValue
+    $awccDiscoveryCount=0
+    $awccReadingCount=0
+    $awccIdle=$false
+    $managedStarted=[DateTimeOffset]::UtcNow
+    while ($true) {
+        if ($awccManaged -and -not (Test-ManagedSessionActive $managedStarted $StopPath $HeartbeatPath)) { break }
+        $awccMode=Get-AwccMode $awccPrefix
+        if(!$awccMode){
+            if(!$awccIdle){
+                try {
+                    Publish-AwccState ([ordered]@{status='offline';mode='idle';sensors=@();fans=@();
+                        discoveries=$awccDiscoveryCount;readCycles=$awccReadingCount;measurements=0;message='温度采集已休眠，等待客户端请求。'})
+                    $awccIdle=$true
+                } catch { Save-AwccPublicationError $_ }
+            }
+            $awccInventory=$null
+            Start-Sleep -Milliseconds 850
+            continue
+        }
+        $awccIdle=$false
+        $awccNow=[DateTimeOffset]::UtcNow
+        $gap=($awccNow-$awccLastPoll).TotalSeconds
+        $awccLastPoll=$awccNow
+        try {
+            if($null -eq $awccInventory -or $awccNow -ge $awccInventory.expires -or $gap -gt 6 -or $gap -lt 0){
+                $awccInventory=Get-AwccInventory
+                $awccDiscoveryCount++
+            }
+            $awccState=Get-AwccValues $awccInventory $awccMode
+            if($awccState.readErrors.Count){
+                # Refresh promptly after a read failure. A persistent bad secondary
+                # descriptor must not force a full enumeration every two seconds.
+                if($awccState.status -eq 'offline'){$awccInventory=$null}
+                else {
+                    $retry=$awccNow.AddSeconds(15)
+                    if($retry -lt $awccInventory.expires){$awccInventory.expires=$retry}
+                }
+            }
+        } catch {
+            $awccInventory=$null
+            $awccState=[ordered]@{status='offline';mode='unavailable';sensors=@();fans=@();measurements=0;
+                message=('温度接口暂时不可用。'+$_.Exception.Message)}
+        }
+        $awccReadingCount++
+        $awccState['discoveries']=$awccDiscoveryCount
+        $awccState['readCycles']=$awccReadingCount
         try { Publish-AwccState $awccState } catch { Save-AwccPublicationError $_ }
         Start-Sleep -Seconds 2
     }

@@ -1,14 +1,17 @@
 """Loopback-only telemetry with a fixed public configuration page."""
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 from datetime import datetime
 import argparse
 import hmac
 import json
 import os
 import sys
-from collector import Collector, INTERVAL
+# Limit math threads only for the optional legacy loopback in this process.
+for name in ('MKL_NUM_THREADS', 'OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'):
+    os.environ[name] = '1'
+from collector import Collector
 
 ROOT = Path(__file__).resolve().parent
 (ROOT / 'records').mkdir(parents=True, exist_ok=True)
@@ -104,13 +107,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlparse(self.path).path
         if path == '/api/v1/snapshot':
-            self.json_response(collector.read())
+            try:
+                query = parse_qs(urlparse(self.path).query, max_num_fields=8)
+            except ValueError:
+                return self.json_response({'error':'Invalid sampling query'}, 400)
+            hint = query.get('intervalMs', [None])[0]
+            interval = next((ms for ms in (250, 500, 1000) if str(ms) == hint), None)
+            keyed = 'X-Wallpaper-Read-Key' in self.headers
+            detail = not keyed and query.get('view') == ['settings']
+            data = collector.read(interval, legacy=keyed, detail=detail, encoded=True)
+            self.respond(data, 'application/json; charset=utf-8', 200)
         elif path == '/api/v1/audio':
             self.json_response(collector.read_audio())
         elif path == '/api/v1/info':
             startup_path = ROOT / 'records/collector-startup.json'
             startup = json.loads(startup_path.read_text(encoding='utf-8')) if startup_path.is_file() else {}
-            self.json_response({'schemaVersion': 1, 'sampleIntervalMs': round(INTERVAL * 1000),
+            sampling = collector.sampling_state()
+            self.json_response({'schemaVersion': 1, 'sampling': sampling, 'sampleIntervalMs': sampling['targetMs'],
                 'historySeconds': 60, 'sensorLogPath': args.sensor_log.name,
                 'startup': {'installed': bool(startup.get('installed'))},
                 'audio': {'endpoint': '/api/v1/audio', 'pollIntervalMs': 33,

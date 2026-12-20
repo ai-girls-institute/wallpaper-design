@@ -144,7 +144,7 @@ def gui(data_root, port, initial_wallpaper=None, background=False, run_seconds=0
     ttk.Button(managed_row, text='启用 Alienware 温度采集', command=lambda:execute(enable_awcc)).pack(side='left')
     ttk.Label(frame, textvariable=sensor_message, wraplength=710, justify='left').pack(anchor='w', pady=(0,8))
     def poll_sensor():
-        if monitor_sensor and app:
+        if monitor_sensor and app and root.state() == 'normal':
             try:
                 value = app.alienware_state()
                 if value:
@@ -232,8 +232,8 @@ def gui(data_root, port, initial_wallpaper=None, background=False, run_seconds=0
                     message.set('系统托盘已恢复；最小化、关闭窗口或“后台继续采集”均可收进托盘。')
                 lifecycle.dispatch(event)
         if not lifecycle.closed:
-            root.after(150, poll_tray)
-    root.after(150, poll_tray)
+            root.after(250, poll_tray)
+    root.after(250, poll_tray)
     if not directory.get():
         execute(detect)
     if directory.get():
@@ -365,6 +365,16 @@ if __name__ == '__main__':
         main()
     except Exception:
         import traceback
+        # A diagnostic probe may have no visible desktop. A modal error box
+        # would prevent the caller from collecting its result or cleaning up.
+        for option in ('--tray-diagnostics','--diagnostics'):
+            if option in sys.argv and sys.argv.index(option)+1 < len(sys.argv):
+                target = Path(sys.argv[sys.argv.index(option)+1])
+                try:
+                    with target.with_suffix('.error.txt').open('x', encoding='utf-8') as log:
+                        log.write(traceback.format_exc())
+                finally:
+                    sys.exit(1)
         from tkinter import messagebox
         messagebox.showerror('采集器未能启动', traceback.format_exc(limit=3))
         raise

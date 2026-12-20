@@ -1,10 +1,8 @@
 """In-memory analysis of the default Windows playback endpoint; production only."""
 from __future__ import annotations
 from datetime import datetime
-from pathlib import Path
 import json
 import math
-import sys
 import threading
 import time
 import uuid
@@ -83,6 +81,8 @@ class AudioAnalysis:
 
 class AudioProvider:
     def __init__(self):
+        self.wake = threading.Event()
+        self.until = 0.
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.thread = None
@@ -112,15 +112,45 @@ class AudioProvider:
             self.tick = time.monotonic()
 
     def start(self):
-        self.thread = threading.Thread(target=self.run, name='default-playback-audio', daemon=True)
-        self.thread.start()
+        # Hardware polling and static review pages never acquire a playback device.
+        pass
+
+    def request(self):
+        with self.lock:
+            now = time.monotonic()
+            if not self.stop.is_set():
+                if now >= self.until:
+                    self.tick = None
+                    self.frame = self.empty_state('warming', '等待默认播放设备')
+                self.until = now + STALE_SECONDS
+                if not self.thread or not self.thread.is_alive():
+                    self.thread = threading.Thread(target=self.run, name='preview-playback', daemon=True)
+                    self.thread.start()
+                self.wake.set()
+        return self.read()
+
+    def wanted(self):
+        return not self.stop.is_set() and time.monotonic() < self.until
+
+    def wait_for_client(self):
+        while not self.stop.is_set():
+            self.wake.clear()
+            if self.wanted():
+                return True
+            if self.stop.is_set():
+                break
+            self.wake.wait()
+        return False
 
     def close(self):
         self.stop.set()
+        self.wake.set()
         if self.thread: self.thread.join(timeout=2)
 
     def read(self):
         with self.lock:
+            if not self.wanted():
+                return self.empty_state('offline', '音频预览已休眠')
             state = json.loads(json.dumps(self.frame, allow_nan=False))
             if state['status'] in {'online', 'silent'} and (self.tick is None or time.monotonic() - self.tick > STALE_SECONDS):
                 stale = self.empty_state('stale', '音频帧已停止更新，等待播放设备恢复', state.get('device'))
@@ -139,7 +169,7 @@ class AudioProvider:
         except Exception as exc:
             self.publish(self.empty_state('offline', '音频依赖暂不可用：' + str(exc)))
             return
-        while not self.stop.is_set():
+        while self.wait_for_client():
             try:
                 speaker = sc.default_speaker()
                 if speaker is None: raise RuntimeError('Windows 没有默认播放设备')
@@ -154,7 +184,7 @@ class AudioProvider:
                 # avoid SoundCard's documented single-channel WASAPI limitation.
                 with loopback.recorder(samplerate=SAMPLE_RATE, channels=2,
                                        blocksize=2048, exclusive_mode=False) as recorder:
-                    while not self.stop.is_set():
+                    while self.wanted():
                         incoming = recorder.record(numframes=READ_FRAMES)
                         measured = analysis.accept(incoming)
                         if measured is not None:

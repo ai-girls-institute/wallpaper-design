@@ -93,13 +93,17 @@ class FakeCollector:
     def __init__(self, *args): self.started = False
     def start(self): self.started = True
     def close(self): self.started = False
-    def read(self): return {'schemaVersion':1, 'status':'fake', 'history':[]}
+    def read(self, interval_ms=None, *, legacy=False, detail=False, encoded=False):
+        data = {'schemaVersion':1, 'status':'fake', 'history':[]}
+        return json.dumps(data).encode() if encoded else data
+    def sampling_state(self): return {'state':'idle','targetMs':None}
     def read_audio(self): return {'status':'offline'}
 
 
 def inert_collector(root):
     audio_owner = collector if hasattr(collector, 'AudioProvider') else collector._audio_module
-    with patch.object(collector, 'SystemCache'), patch.object(collector, 'NvidiaProvider'), patch.object(audio_owner, 'AudioProvider'):
+    hardware = getattr(collector, 'hardware', collector)
+    with patch.object(hardware, 'SystemCache'), patch.object(hardware, 'NvidiaProvider'), patch.object(audio_owner, 'AudioProvider'):
         return collector.Collector(root/'sensor.csv', root/'user-settings.json')
 
 

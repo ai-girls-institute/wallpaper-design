@@ -1,26 +1,15 @@
-[h1]硬件监控配置（v0.1.2 EXE）[/h1]
+[h1]可选硬件监控 · v0.1.4[/h1]
 
-订阅并应用壁纸后，时间、日期、音乐与动效可直接使用。CPU、GPU、内存、网络和温度是可选硬件监控功能。
+时间、音乐与动效可以直接使用。需要 CPU、GPU、内存、温度或网速时再安装采集器。
 
-[h2]1. 下载与运行[/h2]
-从[url=https://github.com/ai-girls-institute/wallpaper-design/releases/tag/v0.1.2]GitHub v0.1.2发布页[/url]下载 Mornye-Telemetry-v0.1.2-win64.zip，先解压，再双击 Mornye-Telemetry.exe，普通权限运行。不需要安装Python。
+[h2]下载与配置[/h2]
+从[url=https://github.com/ai-girls-institute/wallpaper-design/releases/tag/v0.1.4]GitHub 发行页[/url]下载 Mornye-Telemetry-v0.1.4-win64.zip，解压后普通权限运行 Mornye-Telemetry.exe，无需安装 Python。
+选择当前订阅作品的实际目录，点击“配置并启动”，再切换壁纸并切回来。程序未找到目录时，可右键作品在资源管理器中打开，在程序中选择包含 project.json 和 index.html 的文件夹。
 
-[h2]2. 配置壁纸目录[/h2]
-程序会自动查找作品3817553402。未找到时，在Wallpaper Engine“已安装”页右键本作品→“在资源管理器中打开”，使用EXE的“选择目录”指定包含project.json和index.html的实际订阅文件夹。
-点击“配置并启动”，再切换到另一张壁纸并切回来，重新加载连接配置。
-订阅用户无需再次导入源码或替换project.json。
+[h2]运行与升级[/h2]
+打开来源设置选择网卡和温度。Alienware 温度助手首次安装可能需要 Windows 管理员授权，请按设备显示确认 CPU 温度编号。也可使用 HWiNFO 的持续 CSV 日志。GPU 读数使用 NVIDIA 接口。
+关闭或最小化窗口可收进托盘，双击图标可恢复。没有页面请求时，硬件采集自动休眠。可选登录自动启动。请先退出旧版，用新版重新启用登录启动，并检查是否有重复的旧 Python 采集任务。
 
-[h2]3. 选择数据来源[/h2]
-“打开来源设置”可选择网卡，所有选择自动保存，没有“下一步”。
-Alienware设备点击“启用 Alienware 温度采集”。有现成采集时自动接入；否则确认Windows管理员授权后，内置读取器自动启动并接入数据，不需要自己找导出文件。在来源页按实际设备显示确认CPU传感器编号，程序不猜测归属。
-HWiNFO用户仍需开启持续CSV日志，再在EXE里选择日志和实际CPU Package温度列。
+请勿分享 telemetry-runtime 与 telemetry-config.local.js。Steam 更新后若数据断开，请重新配置并加载壁纸。
 
-[h2]运行与重开[/h2]
-保持EXE运行可持续采集，最小化不会退出。关闭程序会停止本程序采集，并请求结束本次启动的温度辅助进程；已有外部任务不受影响。本版不登记登录任务。重开后确认目录并配置，需要Alienware温度时再次点击启用。
-数据保存在所选壁纸目录的telemetry-runtime子文件夹，连接文件为telemetry-config.local.js，不要上传或分享这些文件。
-
-[h2]设备范围[/h2]
-GPU目前使用NVIDIA接口，缺失字段不代表整个连接失败。CPU温度需要支持的Alienware接口或持续HWiNFO日志。音乐使用Wallpaper Engine原生音频，不需要采集器。
-Steam更新若清理连接配置，请再次配置并重载壁纸。
-
-[url=https://github.com/ai-girls-institute/wallpaper-design/blob/main/docs/INSTALL.md]完整安装指南[/url] · [url=https://github.com/ai-girls-institute/wallpaper-design]项目源码[/url]
+[url=https://github.com/ai-girls-institute/wallpaper-design/blob/v0.1.4/docs/INSTALL.md]安装与升级指南[/url] · [url=https://github.com/ai-girls-institute/wallpaper-design]项目源码[/url]

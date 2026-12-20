@@ -29,9 +29,9 @@
     node.value=selected||'';node.disabled=rows.length===0;
   }
   async function refresh(){
-    if(saving)return;
+    if(saving||document.hidden)return;
     try{
-      const response=await fetch('/api/v1/snapshot',{cache:'no-store'});
+      const response=await fetch('/api/v1/snapshot?view=settings',{cache:'no-store'});
       if(!response.ok)throw new Error('采集器暂不可用');
       const data=await response.json(),cpu=data.cpu||{},hwinfo=cpu.temperatureSources?.hwinfo_csv;
       options('adapter',(data.network?.availableAdapters||[]).map(item=>[item.name,item.name]),data.network?.adapter);
@@ -57,6 +57,7 @@
   $('source').addEventListener('change',event=>save({temperatureSource:event.target.value}));
   $('csv').addEventListener('change',event=>{if(event.target.value)save({temperatureSensor:event.target.value});});
   $('awcc').addEventListener('change',event=>{if(event.target.value)save({temperatureSource:'alienware_wmi',awccTemperatureSensor:event.target.value});});
+  document.addEventListener('visibilitychange',refresh);
   refresh();setInterval(refresh,2000);
 </script>
 </html>

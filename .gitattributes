@@ -9,3 +9,6 @@
 *.png binary
 *.jpg binary
 *.ttf binary
+companion/*.ps1 text eol=lf
+telemetry/awcc-sensors.ps1 text eol=lf
+checks/*.ps1 text eol=lf

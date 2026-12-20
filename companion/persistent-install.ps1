@@ -46,7 +46,7 @@ try {
     } else {
         $worker=Join-Path $PSScriptRoot 'managed-awcc.ps1'
         $runner=Join-Path $PSScriptRoot 'persistent-runner.ps1'
-        if ((Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'd0ac0363bdf04cccc9acf56ad81263574345e9d3f78bbb546dfbe3882bfdc657' -or (Get-FileHash -LiteralPath $runner -Algorithm SHA256).Hash.ToLowerInvariant() -cne '8fd6764e6d431f7c0682958b0703e82b6fbe85c82b6e02ca37ab6fe76c84f8be') {throw '内置辅助文件内容不匹配。'}
+        if ((Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'e5fb5a1f9a05fae7ca231f51d825c2d3b9a9748553b57a9cd47476da81a94192' -or (Get-FileHash -LiteralPath $runner -Algorithm SHA256).Hash.ToLowerInvariant() -cne '8fd6764e6d431f7c0682958b0703e82b6fbe85c82b6e02ca37ab6fe76c84f8be') {throw '内置辅助文件内容不匹配。'}
         foreach ($path in @($base,$protected,$dataRoot,$wallpaper)) {
             if ((Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {throw '温度安装路径不能是链接或联接。'}
         }

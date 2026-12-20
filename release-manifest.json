@@ -1,11 +1,11 @@
 {
-  "version": "0.1.4-beta.1",
+  "version": "0.1.4",
   "sceneSize": [
     3440,
     1440
   ],
   "companion": "collector/Mornye-Telemetry.exe",
-  "companionVersion": "0.1.4-beta.1",
+  "companionVersion": "0.1.4",
   "runtimeDataDirectory": "selected wallpaper/telemetry-runtime",
   "nativeAudio": true,
   "userProperties": 28,
@@ -34,14 +34,14 @@
     }
   },
   "waveformGridSteps": 192,
-  "userTrialFeedback": "Beta: isolated source and EXE checks passed; real login/reboot and cross-device behavior remain unverified",
+  "userTrialFeedback": "Windows candidate verified after reboot on one machine. Release binary checked in isolation.",
   "longTermMemoryStatus": "Growth unresolved; no claim of leak fix",
   "workshopDistribution": "Separate author upload required; GitHub publication does not update Workshop",
   "files": [
     {
       "path": ".gitattributes",
-      "bytes": 178,
-      "sha256": "7cf95f6747e3092f1700c27a98b0e2ec70d27a93d47e7d59343c30cc673017b8"
+      "bytes": 270,
+      "sha256": "0dfe2f4554f696eb5335bad886f8719010fe4052eeb80a9f8cb4335f9078ad10"
     },
     {
       "path": ".gitignore",
@@ -50,33 +50,58 @@
     },
     {
       "path": "CHANGELOG.md",
-      "bytes": 4456,
-      "sha256": "470d84becfeda9bc1557c1231d5672c823e40e1eda0e4193032f33882211a1f4"
+      "bytes": 5199,
+      "sha256": "6840e151dd27760ff75bfb6b65e1af7c13e80ba284bfa1c93a53d1f2e85a9cbb"
     },
     {
       "path": "README.md",
-      "bytes": 3934,
-      "sha256": "9f6d5417ed50a1fbbd1c94e30177061977db38af41046d4793f42c2f28b88715"
+      "bytes": 2666,
+      "sha256": "847beaea6b9f680d3dfe38d4250313b946c9c4409f386a47a21ccb9fa4c5a5a2"
     },
     {
       "path": "RELEASE_NOTES.md",
-      "bytes": 66,
-      "sha256": "ef9fdb1dc354f35df6d783472e8dfec4feca94ce2c1440249ca499adef844733"
+      "bytes": 471,
+      "sha256": "4238a6d9d12c7b1a08e72d130f59c732c6c3eabbcdb09720c33898ce32eadc83"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "bytes": 1394,
-      "sha256": "ce358e6d01af2668067e86117a8bcf89aba1175f89a535287add401f138c0200"
+      "bytes": 1311,
+      "sha256": "efdd90359a47075997ff57584b3556d47622fe15c97f18291633165606995240"
+    },
+    {
+      "path": "checks/test-web.cjs",
+      "bytes": 3022,
+      "sha256": "a4c8848c887728abd2b7f140a07e88757037d0e80dca4870c71005790472904d"
+    },
+    {
+      "path": "checks/test_efficiency.py",
+      "bytes": 15835,
+      "sha256": "be5f1caf96e949367db9f22e174ac8971471f8bce6b80b176f56ac3f11087617"
+    },
+    {
+      "path": "checks/test_thermal.py",
+      "bytes": 4429,
+      "sha256": "32b26955ae62db43dc6eb8b86fdaecd1838ab32ffa8dca4be5a1c9f5fe007e53"
+    },
+    {
+      "path": "checks/thermal-fixture.ps1",
+      "bytes": 5684,
+      "sha256": "054d12796715697e208c901de870c317725c46c107946d62f4e3b8916d993691"
     },
     {
       "path": "companion/README.md",
-      "bytes": 2229,
-      "sha256": "7bfc1bf07a8f15a614142f0e4094db68b116a653f49ade3ddab2ec6a08e5aacb"
+      "bytes": 3256,
+      "sha256": "415eb91fb5681bdf94df483dae0af59e5ce7430dec42a7ff990dec54312125ea"
     },
     {
       "path": "companion/Tcl-license.terms",
       "bytes": 2255,
       "sha256": "c0a69a2bfd757361ec7e6143973b103c90409316b49e9c88db26ad6388e79f16"
+    },
+    {
+      "path": "companion/adapter_source.py",
+      "bytes": 3916,
+      "sha256": "91906de0e0ffbae1dacc0302e21e6a2f7a82c13fde76aa2ca58bee694a5fa4b7"
     },
     {
       "path": "companion/build-requirements.txt",
@@ -85,28 +110,28 @@
     },
     {
       "path": "companion/build.ps1",
-      "bytes": 867,
-      "sha256": "694ca23562f503ff0d4638a47a171e284e828ffd459b3d6132ffa767a17ad9fc"
+      "bytes": 1315,
+      "sha256": "06b54473997342a2c3b0f0e3825e7a6adf4753a0a50765f7117a2f6292890895"
     },
     {
       "path": "companion/checks/telemetry_regressions.py",
-      "bytes": 17023,
-      "sha256": "801fcf484e9a65a45282702478118ad7c1d286ad3a3564ae2b8140d0f757df87"
+      "bytes": 17282,
+      "sha256": "a6a1ae168fa2be6968024e19cf06af2f5f75c53ecf8836baa4675e62c92a09ad"
     },
     {
       "path": "companion/collector.py",
-      "bytes": 27063,
-      "sha256": "24e21c120725467a2a0da6afdd37f4055a39ce76ef6894def42c5aeeb6ca4869"
+      "bytes": 34351,
+      "sha256": "e2a932e16d4c708478c53550fdfb1da7351f2d7872985e54baad761a5c978f71"
     },
     {
       "path": "companion/companion_core.py",
-      "bytes": 12857,
-      "sha256": "3011ed88493a6c6d7710e778ca46f1b28f0bec7f17b3a13fbba98763f7d2bf7c"
+      "bytes": 13045,
+      "sha256": "d7bc3991396c5fe53ab785900f824c4a875978bc5e7f05db6bee88022d82c12c"
     },
     {
       "path": "companion/configure.html",
-      "bytes": 4666,
-      "sha256": "18120a4c833bac501464ecf923104fc0a89912b43286ef526db1287abe8c54f5"
+      "bytes": 4756,
+      "sha256": "d956ce6dda52f30e75bc4f1851f5ba15d6979e4a76e0a96132c015fce31b7a2a"
     },
     {
       "path": "companion/disabled_audio.py",
@@ -114,14 +139,19 @@
       "sha256": "262a397bd9081e207bbe0b7431f17318ae8edeb780e72fd353a7957a6acf565e"
     },
     {
+      "path": "companion/ifentry.py",
+      "bytes": 2117,
+      "sha256": "74e9fc889219edf79c324ac34a88c46ccd4077805b8b9848978411a97f24f238"
+    },
+    {
       "path": "companion/launcher.py",
-      "bytes": 18349,
-      "sha256": "7c80c13a2d758b3a1b1e5c0629187d60b098d8967cebfab042b347f76c97913e"
+      "bytes": 18970,
+      "sha256": "69d4afba899ce494cc8133d8ad593e4730094b4aac68945e76bed2105e82ce42"
     },
     {
       "path": "companion/managed-awcc.ps1",
-      "bytes": 13052,
-      "sha256": "d0ac0363bdf04cccc9acf56ad81263574345e9d3f78bbb546dfbe3882bfdc657"
+      "bytes": 15712,
+      "sha256": "e5fb5a1f9a05fae7ca231f51d825c2d3b9a9748553b57a9cd47476da81a94192"
     },
     {
       "path": "companion/managed_sensors.py",
@@ -131,7 +161,7 @@
     {
       "path": "companion/persistent-install.ps1",
       "bytes": 6772,
-      "sha256": "819006e5dd1e615244dbaa3fbae71bdf42a3082dc29603348332bbc49764fc3a"
+      "sha256": "0d1466f5b97e866e4bf45881fab96c913ccfdfc9e3636a5b7ddc9e1700b270be"
     },
     {
       "path": "companion/persistent-runner.ps1",
@@ -141,22 +171,27 @@
     {
       "path": "companion/persistent_integrity.py",
       "bytes": 86,
-      "sha256": "e147c28210e7e51517f55024c6f1e8e6421342b7704706b4afa0bfaa09836bf0"
+      "sha256": "4f3d3e967c13eef567760b32fe7e5704a621b649cc8892f7d3de528df196b969"
     },
     {
       "path": "companion/persistent_sensors.py",
-      "bytes": 4505,
-      "sha256": "5cb4ab19c7acb2f737d134af0fa63cba95f7bf60198d4b8aff5bd98b4c758932"
+      "bytes": 4582,
+      "sha256": "ae363ea40121d53cf1ec2dfed92de5523b7f3fc84a94a21b75b1538b0c25fe68"
     },
     {
       "path": "companion/portable_server.py",
-      "bytes": 6861,
-      "sha256": "a730213cd42aecd0c22509f0fafb7a5e5241ea94e29c5c90ba2e1dc609695abb"
+      "bytes": 7591,
+      "sha256": "d1483e431e710eb8d50ba521512af2fc532f233ec20a133f80441daa110c2d92"
     },
     {
       "path": "companion/prepare-resources.py",
       "bytes": 1076,
       "sha256": "6cb3550763797f86937cab6ee0e44b42a9c4b0de03b71a8f4497d02235785c08"
+    },
+    {
+      "path": "companion/sampling.py",
+      "bytes": 3216,
+      "sha256": "cb4b6991aa9e8a99e08c251b20fd0fa6108f877a7b372a0145fe0af06da90090"
     },
     {
       "path": "companion/startup-task.ps1",
@@ -201,17 +236,17 @@
     {
       "path": "companion/worker_integrity.py",
       "bytes": 92,
-      "sha256": "40da9cad9142e83c927f529fb3cd6c16cbfcdbcb364bd3ec7ddd247fb9336aab"
+      "sha256": "d2748cb29dfb81970b9e63e309aa229ceef93567bf0d7f79656e040575dcf1e7"
     },
     {
       "path": "docs/INSTALL.md",
-      "bytes": 6665,
-      "sha256": "1f9f5c9c5cfa160a64e6378d8d657964d9085d14d359eacac62241fd285b5121"
+      "bytes": 5910,
+      "sha256": "263040d611b25118e75c80648f11c3b1622bb86bdc159f7d84e368265041c15a"
     },
     {
       "path": "docs/WORKSHOP_TUTORIAL.txt",
-      "bytes": 2367,
-      "sha256": "92e11e74aefea8801b4075e7d6b4bda54b0c5cfe0a6004b3f174e9e3571832ce"
+      "bytes": 1490,
+      "sha256": "07784819f85bf374be0b49f3180b60cbedcb39a62435ba5b75b54acb18f6dbea"
     },
     {
       "path": "docs/media/observatory-demo-v0.1.1.gif",
@@ -230,23 +265,23 @@
     },
     {
       "path": "telemetry/audio-loopback.py",
-      "bytes": 8338,
-      "sha256": "12e456e59c9db4a5f129bb24f58acd4b8cac033fb21ce9a57aa10e1567a5e9c0"
+      "bytes": 9424,
+      "sha256": "1200bcfb7402b3967b4bf3e20c5854532348a5f76ceb642298b87bd62d292fc0"
     },
     {
       "path": "telemetry/awcc-sensors.ps1",
-      "bytes": 10989,
-      "sha256": "3a754a7ce9a3a7a9c18b061e1a531aa9ff55d9ac5a83b82d432582de334f86ea"
+      "bytes": 15601,
+      "sha256": "984eed03fbe8b6e9a825ff8838808ff2974d5df1818a4a3474ae18983748300d"
     },
     {
       "path": "telemetry/collector.py",
-      "bytes": 26993,
-      "sha256": "b5d1e14c9df3691199cd5b5669001436d7ac92b2c25581ae1a1a008f95b79412"
+      "bytes": 1340,
+      "sha256": "2976e830bde8a8f6e634a33e3d21c739d3dd6e7e30d407ba1f31923fc8a7a754"
     },
     {
       "path": "telemetry/configure.html",
-      "bytes": 4134,
-      "sha256": "ecba82001d510e8cdcc226ef9b7fc6b40107d7feb764e73d4cb91140ccb8ee60"
+      "bytes": 4222,
+      "sha256": "128cf54bcb43f3e0cd3d350378d5181a562d58a25867a23a1bdde9e3b272c88d"
     },
     {
       "path": "telemetry/install-telemetry-task.ps1",
@@ -265,8 +300,8 @@
     },
     {
       "path": "telemetry/serve.py",
-      "bytes": 7733,
-      "sha256": "34227017e365ed2a130f41b2248cf0307975ce2c25db2cee7ad910567d90b459"
+      "bytes": 8568,
+      "sha256": "9371de3619801ba6fe384cd34a5915c8e3f135ac24bf11c02dbe75af627fa0a1"
     },
     {
       "path": "telemetry/start-live.ps1",
@@ -330,8 +365,8 @@
     },
     {
       "path": "wallpaper/index.html",
-      "bytes": 6912,
-      "sha256": "89737fd83cebc7ee8d677a66577f523217dbd50150239eea66ceb47262fd6c68"
+      "bytes": 6905,
+      "sha256": "0915ef3f24355b1705de0bea88cdbd57312c81051f1d710dd435440dd68beff9"
     },
     {
       "path": "wallpaper/live-data.css",
@@ -360,8 +395,8 @@
     },
     {
       "path": "wallpaper/project.json",
-      "bytes": 6755,
-      "sha256": "0c98b1650e64c42f1cc21b8b1eb33c9bb3d834e7635b2e811cdffdda653b5ace"
+      "bytes": 6748,
+      "sha256": "5b6b8855a31a490433da77ff4af353b59454b9e91e54276079c1c426e7ca3ac8"
     },
     {
       "path": "wallpaper/runtime.css",
@@ -400,8 +435,8 @@
     },
     {
       "path": "wallpaper/wallpaper-bridge.js",
-      "bytes": 1007,
-      "sha256": "97c608a15b38b73b668d0efae58eee5da4264f3b8b4b01cf9b6c596cd9e929f3"
+      "bytes": 1181,
+      "sha256": "7d2a005ed45c8e788c6e3d7c680550b1aff55baa0d5219d231744f61ab6d0134"
     },
     {
       "path": "wallpaper/wallpaper-settings.css",
@@ -410,8 +445,8 @@
     },
     {
       "path": "wallpaper/wallpaper-settings.js",
-      "bytes": 5403,
-      "sha256": "695c51ed996009e94a4d677326b45e6526154911817f6d5b861944c3d6de61f2"
+      "bytes": 5396,
+      "sha256": "6189cf8ec92ebf30dcd334d3ba48bbcfbe5bd7fa3ddefcd9bcc951d5d7e787c2"
     },
     {
       "path": "wallpaper/wallpaper-status.js",
@@ -426,9 +461,9 @@
   ],
   "companionExe": {
     "path": "collector/Mornye-Telemetry.exe",
-    "bytes": 12920045,
-    "sha256": "bee0f39e8f474ae16359af55c4c4ccd9be01b0956e75e06e83159b4f7ef4d8ad"
+    "bytes": 12946809,
+    "sha256": "827186e30d2e5f8bb2697ea2e3a33aedf8bd340b374bbc874ed3497a3405d4ca"
   },
-  "prerelease": true,
-  "sourceBase": "4a32c26929fcb8339ea38cdadb8064d429b6aed1"
+  "prerelease": false,
+  "sourceBase": "a004b4ebf1b3822efec72dbea05c0f89fd76a95e"
 }

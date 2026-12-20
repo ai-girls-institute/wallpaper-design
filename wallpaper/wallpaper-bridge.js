@@ -16,6 +16,9 @@ window.WALLPAPER_LOCAL_MODE = true;
     }
     const headers = new Headers(options.headers);
     headers.set("X-Wallpaper-Read-Key", configuration.key);
-    return fetch(base.origin + path, {...options, method: "GET", headers, mode: "cors", credentials: "omit"});
+    const ms = window.MORNYE_SETTINGS?.hardwarePollMs;
+    const hint = path === "/api/v1/snapshot" && [250, 500, 1000].includes(ms)
+      ? "?intervalMs=" + ms : "";
+    return fetch(base.origin + path + hint, {...options, method: "GET", headers, mode: "cors", credentials: "omit"});
   };
 })();

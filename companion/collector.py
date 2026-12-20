@@ -16,6 +16,8 @@ import time
 import uuid
 import psutil
 from disabled_audio import AudioProvider
+from adapter_source import AdapterSource
+from sampling import Demand, ThermalRequest, LEASE_SECONDS
 
 INTERVAL = 0.25
 FRESH_SECONDS = 4.0
@@ -189,17 +191,41 @@ class AlienwareExport:
     """Read the local export of the separately elevated firmware worker."""
     def __init__(self, path):
         self.path = Path(path)
+        self._last = None
+
+    def _load(self):
+        # Sample freshness against wall time on every call, including cache hits.
+        path = self.path
+        # Windows can briefly deny the open while the publisher replaces the file.
+        for delay in (.005, .015, .030, None):
+            try:
+                stat = path.stat()
+                identity = (path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+                cached = self._last
+                if cached and cached[0] == identity:
+                    return cached[1]
+                data = json.loads(path.read_text(encoding='utf-8-sig'))
+                self._last = identity, data
+                return data
+            except PermissionError:
+                if delay is None:
+                    raise
+                time.sleep(delay)
 
     def read(self):
         result = {'source': 'Alienware firmware / AWCC WMI', 'status': 'setup_required',
                   'sensors': [], 'fans': [],
                   'message': '未找到 Alienware 温度导出文件。请在EXE中选择已有导出；新用户需先运行支持设备的温度导出器。'}
-        if not self.path.is_file(): return result
         try:
-            data = json.loads(self.path.read_text(encoding='utf-8-sig'))
+            data = self._load()
             stamp = finite(data.get('timestampMs'))
             if data.get('schemaVersion') != 1 or stamp is None: raise ValueError('invalid export')
             result.update(timestampMs=stamp, sessionId=data.get('sessionId'))
+            if data.get('collectorRevision') == 'on-demand-02':
+                result['onDemand'] = True
+                if data.get('mode') == 'idle':
+                    result.update(status='warming', message='等待本次温度采样')
+                    return result
             age = time.time() * 1000 - stamp
             if age > 6000 or age < -2000:
                 result.update(status='stale', message='Alienware 采集已停止更新；等待采集任务恢复')
@@ -207,6 +233,8 @@ class AlienwareExport:
             allowed = {'online', 'partial', 'offline', 'permission_required'}
             result['status'] = data.get('status') if data.get('status') in allowed else 'offline'
             result['message'] = str(data.get('message', '等待 Alienware 读数'))[:400]
+            if result['status'] not in {'online','partial'}:
+                return result
             for item in data.get('sensors', [])[:32]:
                 key = item.get('key')
                 if not isinstance(key, str) or not re.fullmatch(r'0x[0-9A-F]{2}', key): continue
@@ -222,13 +250,26 @@ class AlienwareExport:
                            if isinstance(v, str) and re.fullmatch(r'0x[0-9A-F]{2}', v)]
                 result['fans'].append({'key': key, 'rpm': value, 'relatedTemperatureKeys': related})
             return result
+        except FileNotFoundError:
+            self._last = None
+            return result
         except (OSError, ValueError, TypeError, AttributeError):
+            self._last = None
             result.update(status='offline', message='Alienware 本机采集文件暂时不可读')
+            result.update(sensors=[], fans=[])
             return result
 
 class Collector:
     def __init__(self, sensor_log, settings_path=None):
         self.lock = threading.RLock()
+        self.changed = threading.Condition(self.lock)
+        self.demand = Demand()
+        self.active = False
+        self.generation = self.configuration_id = self.gpu_reads = 0
+        self.resume_ms = 0
+        self.thermal = ThermalRequest()
+        self.payload = self.network_luid = None
+        self.adapters = AdapterSource()
         self.stop = threading.Event()
         self.session = str(uuid.uuid4())
         self.started = iso_now()
@@ -269,55 +310,122 @@ class Collector:
 
     def start(self):
         self.audio.start()
-        for fn in [self.gpu_loop, self.sample_loop]:
-            thread = threading.Thread(target=fn, daemon=True)
+        for fn in (self.gpu_loop, self.sample_loop):
+            thread = threading.Thread(target=fn, daemon=True, name=fn.__name__)
             self.threads.append(thread)
             thread.start()
 
     def close(self):
-        self.stop.set()
+        with self.changed:
+            self.stop.set()
+            self.demand.reset()
+            self._suspend()
+            self.changed.notify_all()
         self.audio.close()
-        for thread in self.threads: thread.join(timeout=2)
+        for thread in self.threads:
+            thread.join(timeout=2)
+
+    def _suspend(self):
+        # Called under the condition. Invalidate even an in-flight NVML read.
+        self.active = False
+        self.generation += 1
+        self.snapshot = self.payload = None
+        self.history.clear()
+        self.network_prev = None
+        self.adapters.invalidate()
+        self.gpu_data = {'status': 'warming', 'source': 'NVIDIA NVML'}
+        self.gpu_tick = None
+        self.thermal.close()
+
+    def _current(self, now):
+        interval = self.demand.current(now)
+        if self.active and interval is None:
+            self._suspend()
+            self.changed.notify_all()
+        return interval
+
+    def sampling_state(self):
+        with self.lock:
+            now = time.monotonic()
+            interval = self._current(now)
+            return {'state': 'active' if interval else 'idle', 'targetMs': interval,
+                    'leaseMs': round(LEASE_SECONDS*1000), 'sequence': self.sequence,
+                    'requests': self.demand.requests, 'explicit': self.demand.explicit,
+                    'inferred': self.demand.inferred, 'discoveries': self.adapters.scans,
+                    'singleInterfaceReads': self.adapters.single_reads,
+                    'gpuReads': self.gpu_reads, 'temperatureMode': self.thermal.last_mode,
+                    'temperatureRequestError': self.thermal.error,
+                    'detail': self.demand.detail_until > now}
+
+    def _ticks(self):
+        # Both workers wait on demand, their own sample deadline or lease expiry.
+        # Yield one idle transition so the GPU owner can release its own handle.
+        last = None
+        generation = None
+        while True:
+            with self.changed:
+                if self.stop.is_set():
+                    return
+                now = time.monotonic()
+                interval = self._current(now)
+                if interval is None:
+                    if last is None:
+                        self.changed.wait()
+                        continue
+                    last = generation = None
+                    slot = None
+                else:
+                    if generation == self.generation and last is not None:
+                        delay = min(last + interval/1000, self.demand.expiry[interval]) - now
+                        if delay > 0:
+                            self.changed.wait(timeout=delay)
+                            continue
+                    generation, last = self.generation, now
+                    slot = (generation, now, interval)
+            yield slot
 
     def gpu_loop(self):
-        while not self.stop.is_set():
-            begin = time.monotonic()
-            try: data = self.gpu.read()
-            except Exception as exc:
-                self.gpu.close()
-                data = {'status': 'offline', 'source': 'NVIDIA NVML', 'message': str(exc)}
-            with self.lock:
-                self.gpu_data = data
-                self.gpu_tick = time.monotonic()
-            self.stop.wait(max(0.1, INTERVAL - (time.monotonic() - begin)))
-        self.gpu.close()
+        try:
+            for slot in self._ticks():
+                if slot is None:
+                    self.gpu.close()
+                    continue
+                generation, begin, _ = slot
+                try:
+                    data = self.gpu.read()
+                except Exception as exc:
+                    self.gpu.close()
+                    data = {'status': 'offline', 'source': 'NVIDIA NVML', 'message': str(exc)}
+                with self.lock:
+                    self.gpu_reads += 1
+                    if generation == self.generation:
+                        self.gpu_data = data
+                        self.gpu_tick = begin
+        finally:
+            self.gpu.close()
 
     def network(self, tick):
-        counters = psutil.net_io_counters(pernic=True, nowrap=False)
-        stats = psutil.net_if_stats()
-        addresses = psutil.net_if_addrs()
-        options = []
-        for name in counters:
-            is_up = bool(stats.get(name) and stats[name].isup)
-            connected = any(a.address and not a.address.startswith(('127.', '169.254.', '::1', 'fe80:'))
-                            for a in addresses.get(name, []) if a.family in (2, 23))
-            excluded = bool(re.search(r'loopback|veth|hyper-v|virtual|vmware|bluetooth|docker|wsl|isatap|teredo', name, re.I))
-            options.append({'name': name, 'isUp': is_up, 'hasAddress': connected, 'suggested': is_up and connected and not excluded})
-        if self.selected_adapter is None and not self.manual_adapter:
-            eligible = [o['name'] for o in options if o['suggested']]
-            if not eligible: eligible = [o['name'] for o in options if o['isUp'] and not re.search('loopback', o['name'], re.I)]
-            if eligible:
-                self.selected_adapter = max(eligible, key=lambda n: counters[n].bytes_recv + counters[n].bytes_sent)
-        name = self.selected_adapter
-        result = {'source': 'Windows / psutil', 'status': 'offline', 'adapter': name,
-                  'availableAdapters': options, 'sessionId': self.network_session,
-                  'sessionStartedAt': self.network_started, 'downloadBytesPerSecond': None,
-                  'uploadBytesPerSecond': None, 'sessionReceivedBytes': None, 'sessionSentBytes': None}
-        if name not in counters or not stats.get(name) or not stats[name].isup:
+        current = self.adapters.sample(tick, self.selected_adapter, self.manual_adapter)
+        name = self.adapters.name
+        changed = self.selected_adapter != name or (
+            self.network_luid is not None and self.adapters.luid is not None
+            and self.network_luid != self.adapters.luid)
+        if changed:
+            self.network_prev = self.network_base = self.network_started = None
+            for row in self.history:
+                row['networkDownloadBytesPerSecond'] = row['networkUploadBytesPerSecond'] = None
+        if self.network_luid != self.adapters.luid:
+            self.network_prev = None
+        self.network_luid = self.adapters.luid
+        self.selected_adapter = name
+        result = {'source': 'Windows IP Helper' if self.adapters.luid is not None else 'Windows / psutil',
+                  'status': 'offline', 'adapter': name, 'availableAdapters': self.adapters.options,
+                  'sessionId': self.network_session, 'sessionStartedAt': self.network_started,
+                  'downloadBytesPerSecond': None, 'uploadBytesPerSecond': None,
+                  'sessionReceivedBytes': None, 'sessionSentBytes': None}
+        if current is None:
             self.network_prev = None
             return result
-        counter = counters[name]
-        current = (counter.bytes_recv, counter.bytes_sent)
         rolled = self.network_base is not None and (current[0] < self.network_base[0] or current[1] < self.network_base[1])
         if self.network_prev and (current[0] < self.network_prev[1][0] or current[1] < self.network_prev[1][1]): rolled = True
         if self.network_base is None or rolled:
@@ -337,12 +445,30 @@ class Collector:
         return result
 
     def sample_loop(self):
-        psutil.cpu_percent(interval=None)
-        psutil.cpu_percent(interval=None, percpu=True)
-        previous = time.monotonic()
-        while not self.stop.wait(max(0.01, INTERVAL - (time.monotonic() - previous))):
-            tick = time.monotonic()
-            stamp_ms = round(time.time() * 1000)
+        previous = None
+        previous_generation = None
+        for slot in self._ticks():
+            if slot is None:
+                previous = None
+                continue
+            generation, tick, interval_ms = slot
+            with self.lock:
+                config = self.configuration_id
+                wants_csv = self.temperature_source == 'hwinfo_csv' or tick < self.demand.detail_until
+                wants_awcc = self.temperature_source == 'alienware_wmi' or tick < self.demand.detail_until
+            if previous_generation != generation or previous is None or tick - previous > FRESH_SECONDS:
+                # Seed the CPU delta on this same thread, never across a pause.
+                try:
+                    psutil.cpu_percent(interval=None)
+                    psutil.cpu_percent(interval=None, percpu=True)
+                except Exception:
+                    pass
+                if self.stop.wait(.10):
+                    return
+                previous = tick
+                tick = time.monotonic()
+            previous_generation = generation
+            stamp_ms = round(time.time()*1000)
             dt = tick - previous
             previous = tick
             cpu = {'source': 'Windows / psutil', 'status': 'offline', 'totalPercent': None,
@@ -364,10 +490,19 @@ class Collector:
                               usedBytes=used, usedPercent=used / mem.total * 100,
                               systemCacheBytes=cache, status='online' if cache is not None else 'partial')
             except Exception: memory['message'] = 'Windows 内存统计暂时不可用'
-            try: sensor = self.sensor.read()
+            try:
+                sensor = self.sensor.read() if wants_csv else {
+                    'status':'idle', 'source':'HWiNFO CSV', 'valueC':None, 'availableSensors':[]}
             except Exception: sensor = {'status': 'offline', 'source': 'HWiNFO CSV', 'valueC': None, 'message': 'HWiNFO 日志暂时无法读取', 'availableSensors': []}
-            alienware = self.alienware.read()
+            alienware = self.alienware.read() if wants_awcc else {
+                'source':'Alienware firmware / AWCC WMI','status':'idle','sensors':[], 'fans':[]}
+            if alienware.get('onDemand') and alienware.get('timestampMs', 0) < self.resume_ms:
+                alienware.update(status='warming', sensors=[], fans=[], message='等待本次温度采样')
             with self.lock:
+                if generation != self.generation or config != self.configuration_id:
+                    continue
+                if not self._current(time.monotonic()):
+                    continue
                 cpu['temperatureSources'] = {'hwinfo_csv': sensor, 'alienware_wmi': alienware}
                 cpu['temperatureSource'] = self.temperature_source
                 if self.temperature_source == 'alienware_wmi':
@@ -386,7 +521,9 @@ class Collector:
                 cpu['temperatureC'] = provider.get('valueC')
                 cpu['temperatureProvider'] = provider
                 try: network = self.network(tick)
-                except Exception: network = {'status': 'offline', 'source': 'Windows / psutil', 'availableAdapters': []}
+                except Exception:
+                    self.network_prev = None
+                    network = {'status': 'offline', 'source': 'Windows / psutil', 'availableAdapters': []}
                 gpu = dict(self.gpu_data)
                 if self.gpu_tick is None or tick - self.gpu_tick > FRESH_SECONDS:
                     gpu = {'status': 'stale', 'source': 'NVIDIA NVML', 'name': gpu.get('name')}
@@ -402,17 +539,39 @@ class Collector:
                 self.snapshot = {'schemaVersion': 1, 'sessionId': self.session,
                     'sessionStartedAt': self.started, 'sequence': self.sequence,
                     'timestamp': iso_now(), 'timestampMs': stamp_ms,
-                    'sampleIntervalMs': round(INTERVAL * 1000), 'staleAfterMs': 4000,
+                    'sampleIntervalMs': interval_ms, 'staleAfterMs': 4000,
                     'cpu': cpu, 'memory': memory, 'gpu': gpu, 'network': network, 'alienware': alienware,
                     'audio': self.audio.read(),
                     'history': list(self.history)}
+                self.payload = None
+                self.changed.notify_all()
 
-    def read(self):
-        with self.lock:
+    def read(self, interval_ms=None, *, legacy=False, detail=False, encoded=False):
+        with self.changed:
+            now = time.monotonic()
+            previous = self._current(now)
+            if self.snapshot and abs(time.time()*1000-self.snapshot['timestampMs']) > FRESH_SECONDS*1000:
+                self.demand.reset()
+                self._suspend()
+                previous = None
+            if not self.stop.is_set():
+                self.demand.request(now, interval_ms, legacy, detail)
+                if not self.active:
+                    self.resume_ms = int(time.time()*1000)
+                self.active = True
+                self.thermal.send(self.alienware.path, self.temperature_source, self.awcc_temperature_sensor,
+                                  now < self.demand.detail_until)
+                if previous != self.demand.current(now):
+                    self.changed.notify_all()
+                if self.snapshot is None and self.threads:
+                    self.changed.wait_for(lambda: self.snapshot is not None or self.stop.is_set(), timeout=.6)
             if self.snapshot is None:
-                return {'schemaVersion': 1, 'sessionId': self.session, 'status': 'warming', 'history': []}
-            # JSON is the transport representation; return a detached snapshot.
-            return json.loads(json.dumps(self.snapshot, allow_nan=False))
+                empty = {'schemaVersion':1, 'sessionId':self.session, 'status':'warming', 'history':[]}
+                return json.dumps(empty).encode() if encoded else empty
+            if self.payload is None:
+                self.payload = json.dumps(self.snapshot, allow_nan=False, ensure_ascii=False,
+                                          separators=(',', ':')).encode('utf-8')
+            return self.payload if encoded else json.loads(self.payload)
 
     def read_audio(self):
         return self.audio.read()
@@ -451,9 +610,14 @@ class Collector:
                 temporary = self.settings_path.with_suffix('.tmp')
                 temporary.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding='utf-8')
                 temporary.replace(self.settings_path)
-            if next_adapter != self.selected_adapter:
-                self.selected_adapter = next_adapter
+            self.configuration_id += 1
+            self.payload = None
+            if adapter is not None:
                 self.manual_adapter = True
+            if next_adapter != self.selected_adapter:
+                self.adapters.invalidate()
+                self.network_luid = None
+                self.selected_adapter = next_adapter
                 self.network_prev = self.network_base = None
                 self.network_session = str(uuid.uuid4())
                 self.network_started = None
@@ -465,6 +629,8 @@ class Collector:
             self.sensor.selected = name
             self.temperature_source = source
             self.awcc_temperature_sensor = sensor_key
+            if self.active:
+                self.thermal.send(self.alienware.path, source, sensor_key, time.monotonic() < self.demand.detail_until)
             if any(key in options for key in ('temperatureSensor', 'temperatureSource', 'awccTemperatureSensor')):
                 for row in self.history:
                     row['cpuPackageTemperature'] = row['cpuTemperature'] = None

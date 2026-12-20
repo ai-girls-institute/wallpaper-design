@@ -1,12 +1,13 @@
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 from types import SimpleNamespace
 import hmac
 import json
 import logging
 import sys
-from collector import Collector, INTERVAL
+from collector import Collector
+from sampling import INTERVALS
 
 READ_PATHS = {'/api/v1/snapshot', '/api/v1/audio', '/api/v1/info'}
 FILE_ORIGINS = {'null', 'file://'}
@@ -93,17 +94,28 @@ def create_server(data_root, port, read_key, page_path, sensor_log):
                 return
             path = urlparse(self.path).path
             if path == '/api/v1/snapshot':
-                self.json_response(collector.read())
+                # Do not renew sampling on preflight, info, or a rejected request.
+                try:
+                    query = parse_qs(urlparse(self.path).query, max_num_fields=8)
+                except ValueError:
+                    return self.json_response({'error': 'Invalid sampling query'}, 400)
+                hint = query.get('intervalMs', [None])[0]
+                interval = next((n for n in INTERVALS if str(n) == hint), None)
+                keyed = 'X-Wallpaper-Read-Key' in self.headers
+                detail = not keyed and query.get('view') == ['settings']
+                data = collector.read(interval, legacy=keyed, detail=detail, encoded=True)
+                self.respond(data, 'application/json; charset=utf-8', 200)
             elif path == '/api/v1/audio':
                 self.json_response(collector.read_audio())
             elif path == '/api/v1/info':
                 from startup import startup_state
                 startup = startup_state(ROOT)
-                self.json_response({'schemaVersion': 1, 'sampleIntervalMs': round(INTERVAL * 1000),
+                sampling = collector.sampling_state()
+                self.json_response({'schemaVersion': 1, 'sampleIntervalMs': sampling['targetMs'],
+                    'sampling': sampling,
                     'historySeconds': 60, 'sensorLogPath': args.sensor_log.name,
                     'startup': {'installed': bool(startup.get('installed'))},
-                    'audio': {'endpoint': '/api/v1/audio', 'pollIntervalMs': 33,
-                              'sampleRateHz': 48000, 'fftSize': 4096, 'spectrumBins': 48}})
+                    'audio': {'endpoint': '/api/v1/audio', 'status':'disabled'}})
             elif path in ('/', '/configure.html', '/index.html'):
                 self.respond(PAGE_PATH.read_bytes(), 'text/html; charset=utf-8')
             else:
